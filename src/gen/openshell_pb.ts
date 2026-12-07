@@ -10573,8 +10573,7 @@ export const SupervisorServiceAdvertisementSchema: GenMessage<SupervisorServiceA
   messageDesc(file_openshell, 272);
 
 /**
- * One explicit active workspace is required. Omitted and all-workspaces
- * selectors are rejected; discovery-only machine grants are separate work.
+ * Select one workspace, or all active workspaces with an explicit platform grant.
  *
  * @generated from message openshell.v1.GetServiceRouteSnapshotRequest
  */
