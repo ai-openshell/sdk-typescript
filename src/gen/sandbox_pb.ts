@@ -1330,8 +1330,8 @@ export const GetSandboxConfigResponseSchema: GenMessage<GetSandboxConfigResponse
   messageDesc(file_sandbox, 23);
 
 /**
- * Gateway-declared service installed by a supervisor; this does not grant
- * access to arbitrary workload ports or assert application health.
+ * Experimental: gateway-declared service installed by a supervisor; this does
+ * not grant access to arbitrary workload ports or assert application health.
  *
  * @generated from message openshell.sandbox.v1.SandboxServiceRoute
  */
