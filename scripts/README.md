@@ -35,8 +35,8 @@ The workflows use a GitHub App token from the `sdk-bot` environment (secrets `SD
 
 | File | Purpose |
 |------|---------|
-| `start-gateway.sh <core-version> [--state-dir <dir>] [--default-image <image>]` | Start the published gateway of a core version with core's `deploy/docker` files and register it as `e2e`. Waits up to 15 minutes for the gateway image of a fresh tag. |
-| `stop-gateway.sh [--state-dir <dir>]` | Save the gateway log, remove the sandbox containers and the gateway, and remove the `e2e` registration. |
+| `start-gateway.sh <core-version> [--state-dir <dir>] [--default-image <image>]` | Install the published Helm chart of a core version on a kind cluster, with the Kubernetes driver, and register the gateway as `e2e`. Waits up to 15 minutes for the chart of a fresh tag. |
+| `stop-gateway.sh [--state-dir <dir>]` | Save the gateway and controller logs, delete the kind cluster, and remove the `e2e` registration. |
 
 `e2e.yml` runs them around `mise run e2e`, on every CI run and on manual dispatch with any core version.
 

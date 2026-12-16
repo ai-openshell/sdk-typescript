@@ -1,34 +1,36 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 
-# start-gateway.sh: run the published OpenShell gateway for a core version
-# with the Docker compute driver, for the E2E lane.
+# start-gateway.sh: run the published OpenShell gateway of a core version on a
+# local kind cluster with the Kubernetes compute driver, for the E2E lane.
 #
 # Usage: start-gateway.sh <core-version> [--state-dir <dir>] [--default-image <image>]
 #
-# Uses core's own deployment files, deploy/docker/docker-compose.yml and
-# gateway.toml, at the core tag: an init container generates the supervisor
-# JWT keys, and the gateway serves plaintext gRPC on 127.0.0.1:8080 and
-# /readyz on 127.0.0.1:8081. The supervisor and sandbox images are pinned to
-# the same version instead of :latest. --default-image replaces the image that
-# sandboxes run when they don't name one (core's default is plain Ubuntu); the
-# gateway pulls it only when it isn't present locally. Then registers the
-# gateway as "e2e" for the SDK in $XDG_CONFIG_HOME/openshell. Takes the image
-# registry from core's compose file at the tag (core moved its images from
-# ghcr.io/nvidia/openshell to quay.io/ai-openshell in v0.1.10-pre.5). Waits up
-# to 15 minutes for the gateway image of a fresh tag to be published.
+# Core's release images carry only the Kubernetes compute driver; the Docker
+# and Podman drivers live in ai-openshell/desktop. This creates the kind
+# cluster "openshell-e2e", installs the Agent Sandbox CRDs and controller the
+# Kubernetes driver needs, and installs core's published Helm chart
+# (oci://quay.io/ai-openshell/charts/openshell) at the same version, which runs
+# the gateway, supervisor and sandbox images of that version. The gateway
+# serves plaintext gRPC through a NodePort that kind publishes on
+# 127.0.0.1:8080, and accepts unauthenticated users. --default-image replaces
+# the image that sandboxes run when they don't name one (core's default is
+# plain Ubuntu); a local image is loaded into kind first. Then registers the
+# gateway as "e2e" for the SDK in $XDG_CONFIG_HOME/openshell. Waits up to 15
+# minutes for the chart of a fresh tag to be published.
 #
-# Needs docker with the compose plugin and a host path /var/lib/openshell
-# (core's compose file bind-mounts it at the same path). Meant for throwaway
-# CI hosts: it registers the gateway as the active one, and stop-gateway.sh
-# removes every container labelled with core's default sandbox namespace,
-# including sandboxes of another local gateway that uses the same namespace.
+# Needs docker, kind, kubectl and helm (mise installs the last three). Meant
+# for throwaway CI hosts: it registers the gateway as the active one, and
+# stop-gateway.sh deletes the kind cluster.
 set -euo pipefail
 
-core_repo=${CORE_REPO:-ai-openshell/openshell}
+chart=oci://quay.io/ai-openshell/charts/openshell
+cluster=openshell-e2e
 name=e2e
 port=8080
-health_port=8081
+node_port=30080
+# The Agent Sandbox release core's own Kubernetes E2E installs.
+agent_sandbox_version=${AGENT_SANDBOX_VERSION:-v1.0.3}
 
 tag=
 default_image=
@@ -49,71 +51,93 @@ semver=${tag#v}
 mkdir -p "$state"
 echo "$tag" >"$state/core-version"
 
-# Core's deployment files at the tag.
-base="https://raw.githubusercontent.com/$core_repo/$tag/deploy/docker"
-curl -fsSL "$base/docker-compose.yml" -o "$state/docker-compose.yml"
-curl -fsSL "$base/gateway.toml" -o "$state/gateway.toml"
-
-# The registry core publishes this version's images to, from the gateway
-# service's image (for example quay.io/ai-openshell/gateway:${IMAGE_TAG:-latest}).
-gateway_image=$(sed -nE 's#^ *image: *&gateway-image +([^ :]+/gateway):.*#\1#p' "$state/docker-compose.yml")
-[ -n "$gateway_image" ] || {
-  echo "ERROR: could not find the gateway image in core's docker-compose.yml at $tag" >&2
-  exit 1
-}
-registry=${gateway_image%/gateway}
-
-# Core pushes images after tagging; a proposal can be faster than that.
+# Core publishes the chart after tagging; a proposal can be faster than that.
 for i in $(seq 1 15); do
-  docker manifest inspect "$gateway_image:$semver" >/dev/null 2>&1 && break
+  helm show chart "$chart" --version "$semver" >/dev/null 2>&1 && break
   if [ "$i" -eq 15 ]; then
-    echo "ERROR: $gateway_image:$semver not published yet, re-run later" >&2
+    echo "ERROR: chart $chart:$semver not published yet, re-run later" >&2
     exit 1
   fi
-  echo "Waiting for $gateway_image:$semver ($i/15) ..."
+  echo "Waiting for the chart $semver ($i/15) ..."
   sleep 60
 done
 
-sed -i.bak \
-  -e "s#\"$registry/supervisor:latest\"#\"$registry/supervisor:$semver\"#" \
-  -e "s#\"$registry/sandbox:latest\"#\"$registry/sandbox:$semver\"#" \
-  "$state/gateway.toml" && rm -f "$state/gateway.toml.bak"
-for img in supervisor sandbox; do
-  grep -q "\"$registry/$img:$semver\"" "$state/gateway.toml" || {
-    echo "ERROR: could not pin the $img image in core's gateway.toml at $tag" >&2
-    exit 1
-  }
-done
-# Core's file binds the health server to loopback inside the container, where
-# the published port can't reach it. Bind it to all container interfaces; the
-# compose file publishes the port on the host's 127.0.0.1 only.
-sed -i.bak 's#^health_bind_address *= *"127\.0\.0\.1:8081"#health_bind_address = "0.0.0.0:8081"#' \
-  "$state/gateway.toml" && rm -f "$state/gateway.toml.bak"
-grep -q '^health_bind_address = "0.0.0.0:8081"' "$state/gateway.toml" || {
-  echo "ERROR: could not rebind the health server in core's gateway.toml at $tag" >&2
+if kind get clusters 2>/dev/null | grep -qx "$cluster"; then
+  echo "ERROR: kind cluster $cluster already exists; run scripts/e2e/stop-gateway.sh first" >&2
+  exit 1
+fi
+cat >"$state/kind.yaml" <<YAML
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: $node_port
+        hostPort: $port
+        listenAddress: 127.0.0.1
+YAML
+echo "Creating kind cluster $cluster ..."
+kind create cluster --name "$cluster" --config "$state/kind.yaml" --kubeconfig "$state/kubeconfig" --wait 120s
+export KUBECONFIG=$state/kubeconfig
+
+echo "Installing Agent Sandbox $agent_sandbox_version ..."
+kubectl apply -f "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/$agent_sandbox_version/sandbox.yaml"
+kubectl wait --for=condition=Established --timeout=120s crd/sandboxes.agents.x-k8s.io
+kubectl -n agent-sandbox-system rollout status deployment/agent-sandbox-controller --timeout=300s
+
+# Plaintext and unauthenticated, as in core's own Kubernetes E2E
+# (deploy/helm/openshell/ci/values-skaffold.yaml), with the gateway Service on
+# the NodePort that kind publishes. The PKI init job stays on: it also creates
+# the supervisor JWT keys.
+cat >"$state/values.yaml" <<YAML
+server:
+  disableTls: true
+  telemetryEnabled: false
+  auth:
+    allowUnauthenticatedUsers: true
+gatewayConfig:
+  openshell.gateway.auth:
+    allow_unauthenticated_users: true
+service:
+  type: NodePort
+  nodePort: $node_port
+YAML
+if [ -n "$default_image" ]; then
+  # A local image isn't in any registry: load it into the node, and don't pull.
+  if docker image inspect "$default_image" >/dev/null 2>&1; then
+    echo "Loading $default_image into kind ..."
+    kind load docker-image "$default_image" --name "$cluster"
+  fi
+  repo=$default_image image_tag=latest
+  if [[ "${default_image##*/}" == *:* ]]; then
+    repo=${default_image%:*} image_tag=${default_image##*:}
+  fi
+  cat >>"$state/values.yaml" <<YAML
+sandbox:
+  image:
+    repository: "$repo"
+    tag: "$image_tag"
+    pullPolicy: IfNotPresent
+YAML
+fi
+
+echo "Installing chart $semver ..."
+helm install openshell "$chart" --version "$semver" \
+  --namespace openshell --create-namespace \
+  --set fullnameOverride=openshell \
+  --values "$state/values.yaml" \
+  --wait --timeout 10m || {
+  kubectl -n openshell get pods -o wide >&2 || true
+  kubectl -n openshell logs -l app.kubernetes.io/name=openshell --all-containers --tail=80 >&2 || true
   exit 1
 }
 
-if [ -n "$default_image" ]; then
-  sed -i.bak "s#^default_image *= *\".*\"#default_image     = \"$default_image\"#" \
-    "$state/gateway.toml" && rm -f "$state/gateway.toml.bak"
-  grep -qF "default_image     = \"$default_image\"" "$state/gateway.toml" || {
-    echo "ERROR: could not set default_image in core's gateway.toml at $tag" >&2
-    exit 1
-  }
-fi
-
-compose() { IMAGE_TAG=$semver docker compose -p openshell-e2e -f "$state/docker-compose.yml" "$@"; }
-echo "Starting gateway $semver ..."
-compose up -d --quiet-pull
-
-for i in $(seq 1 90); do
-  if curl -fsS -o /dev/null "http://127.0.0.1:$health_port/readyz"; then
+for i in $(seq 1 60); do
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
     break
   fi
-  if [ "$i" -eq 90 ]; then
-    echo "ERROR: gateway not ready after 180 s" >&2
-    compose logs --no-color gateway | tail -n 80 >&2 || true
+  if [ "$i" -eq 60 ]; then
+    echo "ERROR: gateway not reachable on 127.0.0.1:$port after 120 s" >&2
     exit 1
   fi
   sleep 2

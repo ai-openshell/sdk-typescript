@@ -35,8 +35,10 @@ and the files copied from core are excluded.
 ## E2E tests
 
 `e2e/` runs against a real gateway; `mise run test` skips it. CI runs it
-against the published gateway of the pinned core version, with the Docker
-compute driver. To run it locally, you need Docker with the compose plugin:
+against the published Helm chart of the pinned core version on a local kind
+cluster, with the Kubernetes compute driver; core's release images no longer
+carry the Docker driver. To run it locally, you need Docker; mise installs
+kind, kubectl and helm:
 
 ```shell
 scripts/e2e/start-gateway.sh "$(mise run -q core:version)"
@@ -48,10 +50,9 @@ Without `OPENSHELL_GATEWAY`, every E2E test is skipped. The suite reads the
 gateway registration from `$XDG_CONFIG_HOME/openshell/gateways/<name>`, so it
 can also run against another registered gateway.
 
-`start-gateway.sh` is meant for throwaway hosts. It serves the gateway on
-`127.0.0.1:8080`, registers `e2e` as the active gateway, and
-`stop-gateway.sh` removes every sandbox container labelled with core's default
-namespace. Set `XDG_CONFIG_HOME` to keep your own gateway registrations apart.
+`start-gateway.sh` is meant for throwaway hosts. It creates the kind cluster
+`openshell-e2e` with the gateway on `127.0.0.1:8080` and registers `e2e` as
+the active gateway; `stop-gateway.sh` deletes the cluster. Set `XDG_CONFIG_HOME` to keep your own gateway registrations apart.
 
 ## Commits and pull requests
 
