@@ -1,19 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
-# The OpenShell / Maintainer Approval check covers paths without a code owner.
+# No wildcard rule: the OpenShell / Maintainer Approval check verifies maintainer and Gator approvals.
 
 # CI and the scripts it runs need an infra review.
-/.github/workflows/ @ai-openshell/infra
+/.github/ @ai-openshell/infra
 /hack/ @ai-openshell/infra
 
-# Maintainers review ownership, build configuration, and dependency manifests.
-/.github/CODEOWNERS @ai-openshell/maintainers
-/.github/dependabot.yml @ai-openshell/maintainers
 /MAINTAINERS.md @ai-openshell/maintainers
-/mise.toml @ai-openshell/maintainers
-/mise.lock @ai-openshell/maintainers
-/package.json @ai-openshell/maintainers
-/biome.json @ai-openshell/maintainers
-/buf.gen.yaml @ai-openshell/maintainers
-/tsconfig*.json @ai-openshell/maintainers
-/vitest*.config.ts @ai-openshell/maintainers
