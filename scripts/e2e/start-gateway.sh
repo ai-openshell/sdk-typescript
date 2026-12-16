@@ -82,7 +82,17 @@ export KUBECONFIG=$state/kubeconfig
 
 echo "Installing Agent Sandbox $agent_sandbox_version ..."
 kubectl apply -f "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/$agent_sandbox_version/sandbox.yaml"
-kubectl wait --for=condition=Established --timeout=120s crd/sandboxes.agents.x-k8s.io
+# Poll: `kubectl wait` fails on a CRD that has no status conditions yet.
+for i in $(seq 1 60); do
+  established=$(kubectl get crd/sandboxes.agents.x-k8s.io \
+    -o 'jsonpath={.status.conditions[?(@.type=="Established")].status}' 2>/dev/null || true)
+  [ "$established" != True ] || break
+  if [ "$i" -eq 60 ]; then
+    echo "ERROR: Agent Sandbox CRD not Established after 120 s" >&2
+    exit 1
+  fi
+  sleep 2
+done
 kubectl -n agent-sandbox-system rollout status deployment/agent-sandbox-controller --timeout=300s
 
 # Plaintext and unauthenticated, as in core's own Kubernetes E2E

@@ -22,7 +22,8 @@ if kind get clusters 2>/dev/null | grep -qx "$cluster"; then
   mkdir -p "$state"
   export KUBECONFIG=$state/kubeconfig
   kind get kubeconfig --name "$cluster" >"$KUBECONFIG" 2>/dev/null || true
-  if {
+  # Diagnostics only: a namespace may not exist when start-gateway.sh failed early.
+  {
     echo "=== pods ==="
     kubectl get pods -A -o wide
     echo "=== events (openshell) ==="
@@ -33,11 +34,8 @@ if kind get clusters 2>/dev/null | grep -qx "$cluster"; then
         kubectl -n "$ns" logs "$pod" --all-containers --timestamps
       done
     done
-  } >"$state/gateway.log" 2>&1; then
-    echo "Gateway log: $state/gateway.log"
-  else
-    fail "could not save the gateway log; see $state/gateway.log"
-  fi
+  } >"$state/gateway.log" 2>&1
+  echo "Gateway log: $state/gateway.log"
   kind delete cluster --name "$cluster" >/dev/null 2>&1 || fail "could not delete kind cluster $cluster"
 else
   echo "No kind cluster $cluster."
