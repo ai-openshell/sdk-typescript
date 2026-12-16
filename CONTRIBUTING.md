@@ -61,26 +61,10 @@ the active gateway; `stop-gateway.sh` deletes the cluster. Set `XDG_CONFIG_HOME`
 - Sign off every commit (`git commit --signoff`) for the [Developer Certificate
   of Origin](https://developercertificate.org/).
 - Every change goes through a pull request and the required `OpenShell / Maintainer Approval` check.
-- A maintainer listed in [MAINTAINERS.md](MAINTAINERS.md) can approve a PR. Gator can approve the current head of a maintainer-authored PR when every commit has a verified maintainer signature.
+- A maintainer listed in [MAINTAINERS.md](MAINTAINERS.md) can approve a PR.
 - [CODEOWNERS](.github/CODEOWNERS) requires human approval from the infra team for `.github/` and `hack/`. OpenShell maintainers review changes to `MAINTAINERS.md`.
-- Changes limited to `package-lock.json` do not require code owner approval. Dependabot PRs still need a listed maintainer’s approval because Gator approval requires a maintainer-authored PR.
 - New files need only the license line `SPDX-License-Identifier: Apache-2.0`
   in a comment. Keep the existing headers as they are.
-
-### Gator reviews
-
-Run Gator from an up-to-date OpenShell checkout. Configure `GATOR_GITHUB_APP_PRIVATE_KEY_FILE` with the App key path, then launch a watcher for this repository:
-
-```shell
-.agents/agents/gator/run.sh \
-  --gateway <gateway> \
-  --option github=app \
-  --option repo=ai-openshell/sdk-typescript \
-  --watch \
-  "Review and monitor PR #<number> through the gator-gate workflow."
-```
-
-The default branch must require `OpenShell / Maintainer Approval` from GitHub Actions. The [infra repository](https://github.com/ai-openshell/infra) manages this ruleset. Gator approval does not replace human CODEOWNER review for protected paths.
 
 ## Bindings and core versions
 
