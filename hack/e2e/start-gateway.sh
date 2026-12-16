@@ -63,7 +63,7 @@ for i in $(seq 1 15); do
 done
 
 if kind get clusters 2>/dev/null | grep -qx "$cluster"; then
-  echo "ERROR: kind cluster $cluster already exists; run scripts/e2e/stop-gateway.sh first" >&2
+  echo "ERROR: kind cluster $cluster already exists; run hack/e2e/stop-gateway.sh first" >&2
   exit 1
 fi
 cat >"$state/kind.yaml" <<YAML

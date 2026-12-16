@@ -2,7 +2,7 @@
 
 // Shared setup for the E2E suite. The suite runs against the gateway named in
 // OPENSHELL_GATEWAY, registered under $XDG_CONFIG_HOME/openshell/gateways, for
-// example the one scripts/e2e/start-gateway.sh registers as "e2e". Without
+// example the one hack/e2e/start-gateway.sh registers as "e2e". Without
 // OPENSHELL_GATEWAY every test is skipped.
 
 import { randomBytes } from 'node:crypto';

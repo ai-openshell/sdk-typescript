@@ -1,15 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 
-# Ordinary SDK changes can use the required maintainer approval check.
-# CI, release, and approval controls still require human review.
-/.github/ @ai-openshell/infra
-/MAINTAINERS.md @ai-openshell/infra
-/scripts/ @ai-openshell/infra
-/mise.toml @ai-openshell/infra
-/mise.lock @ai-openshell/infra
-/package.json @ai-openshell/infra
-/package-lock.json @ai-openshell/infra
-/biome.json @ai-openshell/infra
-/buf.gen.yaml @ai-openshell/infra
-/tsconfig*.json @ai-openshell/infra
-/vitest*.config.ts @ai-openshell/infra
+# The OpenShell / Maintainer Approval check covers paths without a code owner.
+
+# CI and the scripts it runs need an infra review.
+/.github/workflows/ @ai-openshell/infra
+/hack/ @ai-openshell/infra
+
+# Maintainers review ownership, build configuration, and dependencies.
+/.github/CODEOWNERS @ai-openshell/maintainers
+/.github/dependabot.yml @ai-openshell/maintainers
+/MAINTAINERS.md @ai-openshell/maintainers
+/mise.toml @ai-openshell/maintainers
+/mise.lock @ai-openshell/maintainers
+/package.json @ai-openshell/maintainers
+/package-lock.json @ai-openshell/maintainers
+/biome.json @ai-openshell/maintainers
+/buf.gen.yaml @ai-openshell/maintainers
+/tsconfig*.json @ai-openshell/maintainers
+/vitest*.config.ts @ai-openshell/maintainers

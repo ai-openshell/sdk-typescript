@@ -41,9 +41,9 @@ carry the Docker driver. To run it locally, you need Docker; mise installs
 kind, kubectl and helm:
 
 ```shell
-scripts/e2e/start-gateway.sh "$(mise run -q core:version)"
+hack/e2e/start-gateway.sh "$(mise run -q core:version)"
 OPENSHELL_GATEWAY=e2e mise run e2e
-scripts/e2e/stop-gateway.sh
+hack/e2e/stop-gateway.sh
 ```
 
 Without `OPENSHELL_GATEWAY`, every E2E test is skipped. The suite reads the
@@ -62,7 +62,7 @@ the active gateway; `stop-gateway.sh` deletes the cluster. Set `XDG_CONFIG_HOME`
   of Origin](https://developercertificate.org/).
 - Every change goes through a pull request and the required `OpenShell / Maintainer Approval` check.
 - A maintainer listed in [MAINTAINERS.md](MAINTAINERS.md) can approve a PR. Gator can approve the current head of a maintainer-authored PR when every commit has a verified maintainer signature.
-- CI, release, build configuration, and approval controls also require human approval from `@ai-openshell/infra`, as listed in [.github/CODEOWNERS](.github/CODEOWNERS).
+- [CODEOWNERS](.github/CODEOWNERS) also requires human approval for some paths. The infra team reviews workflows and scripts in `hack/`. OpenShell maintainers review ownership rules, the maintainer list, dependencies, and tool configuration.
 - New files need only the license line `SPDX-License-Identifier: Apache-2.0`
   in a comment. Keep the existing headers as they are.
 
@@ -95,7 +95,7 @@ into the bindings, so update it together with `mise run proto:gen`; Dependabot
 leaves it alone.
 
 Shared test fixtures come from core's `sdk/conformance/` and are copied into
-`test/fixtures/` (listed in `scripts/vendored-core-files.txt`).
+`test/fixtures/` (listed in `hack/vendored-core-files.txt`).
 `mise run vendored:check` compares them with core at the pinned ref.
 
 The curated API (`src/index.ts`) stays free of generated wire types; the full
@@ -109,7 +109,7 @@ changes, push them to the same branch.
 
 A nightly job checks core's `main` for breaking proto changes and RPCs the SDK
 doesn't cover yet, and keeps one issue labeled `core-drift` up to date. See
-[scripts/README.md](scripts/README.md) for how both work.
+[hack/README.md](hack/README.md) for how both work.
 
 ## Releases
 
@@ -122,7 +122,7 @@ Merging a pull request that moves the pin to a stable core tag releases the SDK.
 changed to a stable tag. Then it:
 
 1. tags `vX.Y.Z` at the merged commit and creates a draft GitHub release, with
-   the pull request's description as notes (`scripts/release/tag-release.sh`);
+   the pull request's description as notes (`hack/release/tag-release.sh`);
 2. builds the package at version `X.Y.Z`, verifies it, and writes its checksum;
 3. publishes `@ai-openshell/sdk` to npmjs.org from the `npm` environment with
    trusted publishing, so npm adds provenance;

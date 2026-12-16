@@ -57,11 +57,11 @@ jobs:
               echo "::error::$sha is not on main"
               exit 1
             }
-            scripts/release/tag-release.sh --force --sha "$sha" >>"$GITHUB_OUTPUT"
+            hack/release/tag-release.sh --force --sha "$sha" >>"$GITHUB_OUTPUT"
           else
             # Compare against the commit before the push, so a pin change
             # that isn't the pushed tip still counts.
-            scripts/release/tag-release.sh --since "$BEFORE" >>"$GITHUB_OUTPUT"
+            hack/release/tag-release.sh --since "$BEFORE" >>"$GITHUB_OUTPUT"
           fi
 
   build:

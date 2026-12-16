@@ -11,7 +11,7 @@
 # replaced. With "Result: pass" and no pending failures, an open issue is
 # closed with a comment, and nothing is created.
 set -euo pipefail
-# shellcheck source=scripts/core-sync/drift-issue.sh
+# shellcheck source=hack/core-sync/drift-issue.sh
 . "$(dirname "${BASH_SOURCE[0]}")/drift-issue.sh"
 
 report=

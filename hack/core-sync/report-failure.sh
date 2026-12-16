@@ -9,7 +9,7 @@
 # of the open "Core main drift" issue, creating the issue when none is open.
 # Also writes the line to the job summary.
 set -euo pipefail
-# shellcheck source=scripts/core-sync/drift-issue.sh
+# shellcheck source=hack/core-sync/drift-issue.sh
 . "$(dirname "${BASH_SOURCE[0]}")/drift-issue.sh"
 
 dry=0

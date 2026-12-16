@@ -4,7 +4,7 @@
 
 The OpenShell TypeScript SDK is maintained by the [SDK team](https://github.com/orgs/ai-openshell/teams/sdk), with [OpenShell maintainers](https://github.com/orgs/ai-openshell/teams/maintainers) as a fallback. The list below records their current members. Update this file when either team changes.
 
-The required `OpenShell / Maintainer Approval` check reads this list from the default branch. Gator can approve a maintainer-authored PR only when every commit has a verified maintainer signature. CI, release, and approval controls also require human review through `.github/CODEOWNERS`.
+The required `OpenShell / Maintainer Approval` check reads this list from the default branch. Gator can approve a maintainer-authored PR only when every commit has a verified maintainer signature. Protected paths also require human approval from the team listed in [CODEOWNERS](.github/CODEOWNERS).
 
 | Name | GitHub ID |
 | --- | --- |

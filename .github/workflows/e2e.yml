@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Runs the E2E suite against the published gateway of a core version, installed
-# from core's Helm chart on a kind cluster (scripts/e2e/start-gateway.sh). Sandboxes
+# from core's Helm chart on a kind cluster (hack/e2e/start-gateway.sh). Sandboxes
 # run core's default image.
 name: e2e
 
@@ -46,7 +46,7 @@ jobs:
           set -euo pipefail
           version=${CORE_VERSION:-$(mise run -q core:version)}
           echo "Core version: $version" >>"$GITHUB_STEP_SUMMARY"
-          scripts/e2e/start-gateway.sh "$version"
+          hack/e2e/start-gateway.sh "$version"
 
       - name: Run the E2E suite
         env:
@@ -55,7 +55,7 @@ jobs:
 
       - name: Stop the gateway
         if: always()
-        run: scripts/e2e/stop-gateway.sh
+        run: hack/e2e/stop-gateway.sh
 
       - name: Upload the gateway log
         if: failure()
