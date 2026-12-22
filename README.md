@@ -208,6 +208,16 @@ await fwd.close()
 `close()` is idempotent. It cancels active forwarding RPCs, destroys accepted
 sockets, and waits for their cleanup.
 
+A local client may half-close its connection after sending a request (for
+example `nc -N`); the sandbox sees end of input and its response still reaches
+the client. While a half-closed connection waits for the response, each chunk
+from the sandbox restarts an idle timer of `halfCloseIdleTimeoutSecs` (default
+300, `0` disables it). If it expires, the forward cancels the RPC, closes the
+local socket, and reports a `canceled` error to `onConnectionError`. A local
+client that closes or resets its connection cancels the RPC once the forward
+sees the closed socket; after a half-close that happens on the next write of
+response data, or when the idle timer expires.
+
 ### Manage SSH sessions, providers, config, and policy
 
 ```ts
