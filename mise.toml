@@ -33,7 +33,7 @@ zizmor = "1.32.0"
 
 [env]
 # The single core pin: a release tag.
-OPENSHELL_CORE_REF = "v0.1.14"
+OPENSHELL_CORE_REF = "v0.1.15-pre.4"
 
 # --- Contract tasks ---------------------------------------------------------
 
