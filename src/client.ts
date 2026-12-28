@@ -271,8 +271,7 @@ interface PaginationOptions {
 
 /** Mutually exclusive named/default or all-workspaces list scope. */
 export type WorkspaceListScope =
-  | { workspace?: string; allWorkspaces?: false | undefined }
-  | { workspace?: never; allWorkspaces: true };
+  { workspace?: string; allWorkspaces?: false | undefined } | { workspace?: never; allWorkspaces: true };
 
 export type ListOptions = PaginationOptions & WorkspaceListScope;
 
