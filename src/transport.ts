@@ -131,6 +131,9 @@ export function buildTransport(opts: ConnectOptions): Transport {
   return createGrpcTransport({
     baseUrl: opts.gateway,
     interceptors: [authInterceptor(opts)],
+    pingIntervalMs: 30_000,
+    pingTimeoutMs: 10_000,
+    pingIdleConnection: true,
     // For https:// gateways, pass Node TLS options straight through. For
     // http:// (local dev) these are ignored and the client speaks h2c.
     nodeOptions: isTls
