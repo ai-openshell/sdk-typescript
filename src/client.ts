@@ -484,6 +484,13 @@ export interface ForwardOptions extends SandboxWorkspaceOptions {
   signal?: AbortSignal;
   /** Receives failures from individual accepted connections. */
   onConnectionError?: (error: SdkError) => void;
+  /**
+   * After a local client half-closes (ends its write side), how long to wait
+   * for the next response byte from the sandbox before closing the
+   * connection. Every response chunk restarts the wait. Default 300 (the
+   * gateway service router's TCP idle timeout); 0 waits indefinitely.
+   */
+  halfCloseIdleTimeoutSecs?: number;
 }
 
 // A process-lifetime local listener that tunnels each accepted connection into
@@ -733,6 +740,11 @@ function versionPin(value: string | undefined): bigint {
 }
 
 const FORWARD_CHUNK = 64 * 1024;
+// Default bound on a half-closed forward's wait for response progress. Matches
+// the TCP idle_timeout of core's service router for sandbox traffic.
+const FORWARD_HALF_CLOSE_IDLE_TIMEOUT_SECS = 300;
+// setTimeout fires at once for delays above 2^31-1 ms; clamp to that (~24.8 days).
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 // Bound for revoking a forward's SSH session token during cleanup.
 const SSH_CLEANUP_TIMEOUT_MS = 5_000;
@@ -1759,6 +1771,11 @@ export class SandboxClient {
     const targetPort = opts.targetPort;
     const localHost = opts.localHost ?? '127.0.0.1';
     const localPort = opts.localPort ?? 0;
+    const halfCloseIdleTimeoutSecs = opts.halfCloseIdleTimeoutSecs ?? FORWARD_HALF_CLOSE_IDLE_TIMEOUT_SECS;
+    if (!Number.isFinite(halfCloseIdleTimeoutSecs) || halfCloseIdleTimeoutSecs < 0) {
+      throw new SdkError('invalid_config', 'halfCloseIdleTimeoutSecs must be a finite, non-negative number');
+    }
+    const halfCloseIdleMs = Math.min(halfCloseIdleTimeoutSecs * 1000, MAX_TIMER_MS);
 
     let sandboxId: string;
     let owner: string | undefined;
@@ -1781,7 +1798,10 @@ export class SandboxClient {
     const controllers = new Set<AbortController>();
     const connectionTasks = new Set<Promise<void>>();
     let closing = false;
-    const server = net.createServer((socket) => {
+    // allowHalfOpen: a client that half-closes after its request (shutdown
+    // SHUT_WR, `nc -N`) must still receive the sandbox's response, so Node
+    // must not end the writable side when the readable side ends.
+    const server = net.createServer({ allowHalfOpen: true }, (socket) => {
       sockets.add(socket);
       socket.on('close', () => sockets.delete(socket));
       // Guard the window before forwardConnection attaches its own handlers
@@ -1799,6 +1819,7 @@ export class SandboxClient {
         targetHost,
         targetPort,
         owner,
+        halfCloseIdleMs,
         controller.signal,
       )
         .catch((error: unknown) => {
@@ -1884,11 +1905,38 @@ export class SandboxClient {
     targetHost: string,
     targetPort: number,
     owner: string | undefined,
+    halfCloseIdleMs: number,
     signal: AbortSignal,
   ): Promise<void> {
     let token: string | undefined;
     const input = new Pushable<MessageInitShape<typeof TcpForwardFrameSchema>>();
     input.onDrain = () => socket.resume();
+    // Cancels the forwardTcp stream when the local side goes away or stalls.
+    const relay = new AbortController();
+    // After upload EOF the socket stays open for the response, and a reset from
+    // the half-closed client is only seen on the next write. Bound how long a
+    // sandbox that sends nothing can hold it: each response frame or drain
+    // restarts the timer; expiry cancels the stream and closes the socket.
+    let uploadEnded = false;
+    let relayDone = false;
+    let idleExpired = false;
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearIdle = (): void => {
+      if (idleTimer === undefined) return;
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    };
+    const touchIdle = (): void => {
+      if (!uploadEnded || relayDone || halfCloseIdleMs === 0 || relay.signal.aborted) return;
+      clearIdle();
+      idleTimer = setTimeout(() => {
+        idleTimer = undefined;
+        idleExpired = true;
+        relay.abort(new SdkError('canceled', 'forward connection idle after local half-close'));
+        socket.destroy();
+      }, halfCloseIdleMs);
+      idleTimer.unref();
+    };
     try {
       const session = await this.grpc.createSshSession({ ...sandboxTarget(name, { workspace }) }, { signal });
       // Defense-in-depth: the token feeds forwardTcp authorization, so hold it
@@ -1922,9 +1970,21 @@ export class SandboxClient {
         }
         if (input.size >= 64) socket.pause();
       });
-      socket.on('end', () => input.end());
+      // A local half-close ends only the upload: the sandbox sees EOF and the
+      // socket, opened with allowHalfOpen, stays writable for the response.
+      socket.on('end', () => {
+        input.end();
+        uploadEnded = true;
+        touchIdle();
+      });
       socket.on('error', (error) => input.end(error));
-      socket.on('close', () => input.end());
+      // Once the socket is fully closed (reset or destroyed) no response can
+      // reach the client, so cancel the stream instead of waiting on the sandbox.
+      socket.on('close', () => {
+        clearIdle();
+        input.end();
+        relay.abort(new SdkError('canceled', 'local connection closed'));
+      });
 
       const onAbort = (): void => {
         input.end(new SdkError('canceled', 'forward connection closed'));
@@ -1933,16 +1993,21 @@ export class SandboxClient {
       signal.addEventListener('abort', onAbort, { once: true });
 
       try {
+        const streamSignal = AbortSignal.any([signal, relay.signal]);
         const frames = routedStream(owner, ({ headers, onHeader, ready }) =>
-          this.grpc.forwardTcp(heldUntilReady(init, input, ready), { signal, headers, onHeader }),
+          this.grpc.forwardTcp(heldUntilReady(init, input, ready), { signal: streamSignal, headers, onHeader }),
         );
         for await (const frame of frames) {
+          touchIdle();
           if (frame.payload.case !== 'data') continue;
           const data = frame.payload.value;
           if (data.length === 0) continue;
           // Respect backpressure: if the local socket buffer is full, stop
           // pulling sandbox data until it drains so memory stays bounded.
-          if (!socket.write(Buffer.from(data))) await waitForDrain(socket);
+          if (!socket.write(Buffer.from(data))) {
+            await waitForDrain(socket);
+            touchIdle();
+          }
         }
       } finally {
         signal.removeEventListener('abort', onAbort);
@@ -1950,8 +2015,16 @@ export class SandboxClient {
       socket.end();
     } catch (e) {
       socket.destroy();
+      if (idleExpired) {
+        throw new SdkError(
+          'canceled',
+          `forward connection closed: no response for ${halfCloseIdleMs / 1000}s after the local client half-closed`,
+        );
+      }
       throw e instanceof SdkError ? e : fromConnect(e);
     } finally {
+      relayDone = true;
+      clearIdle();
       input.end();
       if (token !== undefined) {
         try {
