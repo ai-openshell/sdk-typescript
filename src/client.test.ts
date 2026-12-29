@@ -2416,7 +2416,7 @@ describe('forward', () => {
     const sandbox = client({
       getSandbox: () => readySandbox('sb', 'sb-id-reset'),
       createSshSession: async () => {
-        // Hold the RPC open so the accepted socket sits in the pre-handler window.
+        // Hold the RPC open so the reset arrives before the session.
         await gate;
         return {
           sandboxId: 'sb-id-reset',
@@ -2439,7 +2439,7 @@ describe('forward', () => {
     await new Promise<void>((resolve) => {
       const socket = net.connect(handle.localPort, handle.localHost, () => {
         // Abort mid-mint; the server-side accepted socket may see an
-        // ECONNRESET 'error' before forwardConnection attaches its handlers.
+        // ECONNRESET 'error' while createSshSession is still pending.
         socket.destroy(new Error('peer reset'));
         setTimeout(resolve, 30);
       });
@@ -2539,21 +2539,25 @@ describe('forward', () => {
     }
 
     // A ready sandbox whose forwardTcp is `forwardTcp`. `revokes` counts token
-    // revokes and `revoked` resolves on the first one.
-    function forwardSandbox(id: string, forwardTcp: ForwardTcp) {
+    // revokes and `revoked` resolves on the first one. `beforeSession` runs
+    // while createSshSession is pending.
+    function forwardSandbox(id: string, forwardTcp: ForwardTcp, beforeSession?: () => Promise<void>) {
       const revoked = deferred();
       const state = { revokes: 0, revoked: revoked.promise };
       const sandbox = client({
         getSandbox: () => readySandbox('sb', id),
-        createSshSession: () => ({
-          sandboxId: id,
-          token: `${id}-tok`,
-          gatewayHost: 'gw',
-          gatewayPort: 443,
-          gatewayScheme: 'https',
-          hostKeyFingerprint: '',
-          expirationTime: undefined,
-        }),
+        createSshSession: async () => {
+          await beforeSession?.();
+          return {
+            sandboxId: id,
+            token: `${id}-tok`,
+            gatewayHost: 'gw',
+            gatewayPort: 443,
+            gatewayScheme: 'https',
+            hostKeyFingerprint: '',
+            expirationTime: undefined,
+          };
+        },
         revokeSshSession: () => {
           state.revokes++;
           revoked.resolve();
@@ -2801,6 +2805,58 @@ describe('forward', () => {
       // A reset is a full close, never a half-close the sandbox could answer.
       socket.resetAndDestroy();
       await waitForAbort(await streamSignal.promise);
+      await state.revoked;
+    });
+
+    it('opens no stream when the local client resets during session creation', async () => {
+      let socket!: net.Socket;
+      let streams = 0;
+      const { sandbox, state } = forwardSandbox(
+        'sb-id-reset-early',
+        // biome-ignore lint/correctness/useYield: the client is gone before the sandbox replies
+        async function* (_requests, ctx) {
+          streams++;
+          await waitForAbort(ctx.signal);
+        },
+        async () => {
+          socket.resetAndDestroy();
+          // Give the forward's side of the socket time to see the reset.
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        },
+      );
+
+      const handle = await openForward(sandbox, { onConnectionError: () => {} });
+      socket = net.connect(handle.localPort, handle.localHost);
+      socket.on('error', () => {});
+
+      await state.revoked;
+      expect(streams).toBe(0);
+    });
+
+    it('passes on an EOF that arrives during session creation', async () => {
+      let socket!: net.Socket;
+      const { sandbox, state } = forwardSandbox(
+        'sb-id-eof-early',
+        async function* (requests) {
+          const upload = await readUpload(requests);
+          yield dataFrame(enc(`upload:${upload.length}`));
+        },
+        async () => {
+          socket.end();
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        },
+      );
+
+      const handle = await openForward(sandbox);
+      socket = net.connect(handle.localPort, handle.localHost);
+      const response = await new Promise<string>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        socket.on('data', (d: Buffer) => chunks.push(d));
+        socket.on('end', () => resolve(Buffer.concat(chunks).toString()));
+        socket.on('error', reject);
+      });
+
+      expect(response).toBe('upload:0');
       await state.revoked;
     });
 
