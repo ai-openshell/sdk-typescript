@@ -884,13 +884,15 @@ function toPlatformEvent(value: WirePlatformEvent): PlatformEvent {
 }
 
 // Converts one wire watch event into a curated WatchEvent, returning the
-// (possibly advanced) cursor alongside it. `cursor` is a high-water mark, not
-// "last seen": the gateway reads the log and platform sources independently
-// during live delivery, so arrival order can differ from cursor order. Taking
-// the max keeps the resume point monotonic; assigning directly would let a
-// later lower-cursor event rewind it and replay already-delivered events after
-// a reconnect. The comparison is a plain byte-wise string compare on an opaque
-// token — well defined only because both cursors come from the same stream.
+// (possibly advanced) cursor alongside it. `cursor` is a per-connection
+// high-water mark, initialized empty after each successful dial rather than
+// from the request's resume token: the gateway reads the log and platform
+// sources independently during live delivery, so arrival order can differ from
+// cursor order. Taking the max keeps the resume point monotonic within a
+// connection, while keeping a resume token from a previous cursor space out of
+// the comparison so wrapped cursors (for example, `pj1:...` wrapping `sl1:...`)
+// still advance the resume point. The comparison is a plain byte-wise string
+// compare on an opaque token — well defined only within a single connection.
 function convertWatchEvent(wireEvent: SandboxStreamEvent, cursor: string): { event?: WatchEvent; cursor: string } {
   switch (wireEvent.payload.case) {
     case 'log': {
@@ -1565,13 +1567,17 @@ export class SandboxClient {
       );
 
       let cleanEof = true;
+      // The server can wrap a caller's resume cursor in a different cursor
+      // space. Compare only cursors delivered on this connection.
+      let streamCursor = '';
       try {
         for await (const wireEvent of stream) {
           // A delivered event means the connection is healthy again; reset the
           // backoff so a later drop retries promptly instead of at the cap.
           backoffMs = 100;
-          const converted = convertWatchEvent(wireEvent, cursor);
-          cursor = converted.cursor;
+          const converted = convertWatchEvent(wireEvent, streamCursor);
+          streamCursor = converted.cursor;
+          if (streamCursor) cursor = streamCursor;
           if (converted.event) yield converted.event;
         }
       } catch (e) {
