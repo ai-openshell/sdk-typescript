@@ -563,6 +563,56 @@ describe('watchLogs', () => {
     expect(requests[1].resumeAfterCursor).toBe('c1');
   });
 
+  it('resumes from a wrapped cursor in a new cursor space after reconnect', async () => {
+    const raw = 'sl1:11111111-1111-4111-8111-111111111111:00000000000000000001';
+    const wrapped2 = 'pj1:00000000000000000000:sl1:11111111-1111-4111-8111-111111111111:00000000000000000002';
+    const wrapped3 = 'pj1:00000000000000000000:sl1:11111111-1111-4111-8111-111111111111:00000000000000000003';
+    const requests: Array<{ resumeAfterCursor?: string }> = [];
+    let call = 0;
+    const sandbox = client({
+      getSandbox: () => readySandbox('sb', 'sb-id-1'),
+      watchSandbox: async function* (req) {
+        requests.push(req);
+        call++;
+        if (call === 1) {
+          yield { payload: { case: 'warning', value: { message: 'no resumable payload yet' } }, cursor: '' };
+          throw new ConnectError('dropped', Code.Unavailable);
+        }
+        if (call === 2) {
+          yield {
+            payload: {
+              case: 'log',
+              value: { sandboxId: 'sb', level: 'INFO', target: 't', message: 'latest', source: 'sandbox', fields: {} },
+            },
+            cursor: wrapped3,
+          };
+          yield {
+            payload: {
+              case: 'log',
+              value: { sandboxId: 'sb', level: 'INFO', target: 't', message: 'earlier', source: 'sandbox', fields: {} },
+            },
+            cursor: wrapped2,
+          };
+          throw new ConnectError('dropped again', Code.Unavailable);
+        }
+      },
+    });
+
+    const events: WatchEvent[] = [];
+    for await (const event of sandbox.watchLogs('sb', { followEvents: true, resumeAfterCursor: raw })) {
+      events.push(event);
+    }
+
+    expect(events).toHaveLength(3);
+    expect(events[0].kind).toBe('warning');
+    expect(events[1].kind === 'log' && events[1].cursor).toBe(wrapped3);
+    expect(events[2].kind === 'log' && events[2].cursor).toBe(wrapped2);
+    expect(requests).toHaveLength(3);
+    expect(requests[0].resumeAfterCursor).toBe(raw);
+    expect(requests[1].resumeAfterCursor).toBe(raw);
+    expect(requests[2].resumeAfterCursor).toBe(wrapped3);
+  });
+
   it('doubles the backoff delay on repeated drops and resets it after a delivered event', async () => {
     const delays: number[] = [];
     __setWatchLogsBackoffSleepForTests(async (delayMs) => {
