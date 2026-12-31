@@ -189,6 +189,37 @@ describe('exec / execStream', () => {
     );
   });
 
+  it.each([
+    [16.1, 16n, 100_000_000],
+    [1.001, 1n, 1_000_000],
+    [1 / 3, 0n, 333_000_000],
+    [0.0001, 0n, 1_000_000],
+  ])('sends fractional timeoutSecs %s as whole milliseconds', async (timeoutSecs, seconds, nanos) => {
+    const timeouts: Array<{ seconds: bigint; nanos: number } | undefined> = [];
+    const sandbox = client({
+      getSandbox: () => readySandbox('sb', 'sb-id-1'),
+      execSandbox: async function* (req) {
+        timeouts.push(req.executionTimeout);
+        yield { payload: { case: 'exit', value: { exitCode: 0 } } };
+      },
+      execSandboxInteractive: async function* (requests) {
+        for await (const input of requests) {
+          if (input.payload.case === 'start') timeouts.push(input.payload.value.executionTimeout);
+          break;
+        }
+        yield { payload: { case: 'exit', value: { exitCode: 0 } } };
+      },
+    });
+
+    expect((await sandbox.exec('sb', ['true'], { timeoutSecs })).exitCode).toBe(0);
+    const session = await sandbox.execInteractive('sb', ['true'], { timeoutSecs });
+    expect(await session.done).toBe(0);
+    expect(timeouts).toMatchObject([
+      { seconds, nanos },
+      { seconds, nanos },
+    ]);
+  });
+
   it('execStream yields incremental chunks then a terminal exit event', async () => {
     const sandbox = client({
       getSandbox: () => readySandbox('sb', 'sb-id-1'),
@@ -1434,6 +1465,25 @@ describe('waits', () => {
       code: 'connect',
       message: expect.stringContaining('suspended'),
     });
+  });
+
+  it('accepts a timeout that is not a whole number of milliseconds', async () => {
+    let deleted = false;
+    const sandbox = client({
+      getSandbox: () => {
+        if (deleted) throw new ConnectError('gone', Code.NotFound);
+        return readySandbox('sb', 'sb-id');
+      },
+      updateConfig: () => ({ policyHash: 'hash' }),
+      getSandboxConfig: () => ({ policyHash: 'hash' }),
+    });
+    const timeoutSecs = 100 / 3;
+    await expect(sandbox.waitReady('sb', timeoutSecs)).resolves.toMatchObject({ phase: 'ready' });
+    await expect(
+      sandbox.setPolicy('sb', { version: 1 }, { wait: true, waitTimeoutSecs: timeoutSecs }),
+    ).resolves.toMatchObject({ policyHash: 'hash' });
+    deleted = true;
+    await expect(sandbox.waitDeleted('sb', timeoutSecs)).resolves.toBeUndefined();
   });
 
   it('waitReady rejects rather than hanging when get() never resolves', async () => {
