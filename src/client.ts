@@ -739,6 +739,9 @@ function versionPin(value: string | undefined): bigint {
 }
 
 const FORWARD_CHUNK = 64 * 1024;
+// Gateway limit on a single serialized protobuf message (1 MiB) minus headroom
+// for protobuf framing around interactive stdin payloads.
+const MAX_EXEC_STDIN_CHUNK = (1 << 20) - (1 << 10);
 // Default bound on a half-closed forward's wait for response progress. Matches
 // the TCP idle_timeout of core's service router for sandbox traffic.
 const FORWARD_HALF_CLOSE_IDLE_TIMEOUT_SECS = 300;
@@ -1745,7 +1748,14 @@ export class SandboxClient {
       output: output(),
       write(data: Buffer): void {
         assertInputOpen();
-        input.push({ payload: { case: 'stdin', value: new Uint8Array(data) } });
+        if (data.length <= MAX_EXEC_STDIN_CHUNK) {
+          input.push({ payload: { case: 'stdin', value: new Uint8Array(data) } });
+          return;
+        }
+        for (let offset = 0; offset < data.length; offset += MAX_EXEC_STDIN_CHUNK) {
+          const end = Math.min(offset + MAX_EXEC_STDIN_CHUNK, data.length);
+          input.push({ payload: { case: 'stdin', value: new Uint8Array(data.subarray(offset, end)) } });
+        }
       },
       resize(cols: number, rows: number): void {
         assertInputOpen();

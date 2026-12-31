@@ -1641,6 +1641,45 @@ describe('execInteractive', () => {
     expect(out.join('')).toContain('ready\n');
     expect(out.join('')).toContain('echo hi');
   });
+
+  it('splits writes above the gateway message limit into bounded stdin frames', async () => {
+    const maxChunk = (1 << 20) - (1 << 10);
+    const frameSizes: number[] = [];
+    const received: Buffer[] = [];
+    const sandbox = client({
+      getSandbox: () => readySandbox('sb', 'sb-id-chunk'),
+      execSandboxInteractive: async function* (requests) {
+        for await (const input of requests) {
+          if (input.payload.case === 'stdin') {
+            frameSizes.push(input.payload.value.byteLength);
+            received.push(Buffer.from(input.payload.value));
+          }
+        }
+        yield { payload: { case: 'exit', value: { exitCode: 0 } } };
+      },
+    });
+
+    const session = await sandbox.execInteractive('sb', ['cat'], { tty: false });
+    const exact = Buffer.alloc(maxChunk, 0x41);
+    const large = Buffer.alloc(2 * maxChunk + 17);
+    for (let i = 0; i < large.length; i++) large[i] = i & 0xff;
+    const expected = Buffer.concat([Buffer.from(exact), Buffer.from(large)]);
+
+    session.write(exact);
+    session.write(large);
+    // Mutating the caller buffer after write() must not alter queued frames.
+    large.fill(0);
+    session.closeInput();
+
+    for await (const _event of session.output) {
+      // drain
+    }
+    expect(await session.done).toBe(0);
+    expect(frameSizes).toEqual([maxChunk, maxChunk, maxChunk, 17]);
+    const actual = Buffer.concat(received);
+    expect(actual.length).toBe(expected.length);
+    expect(actual.equals(expected)).toBe(true);
+  });
 });
 
 describe('exec done settlement', () => {
