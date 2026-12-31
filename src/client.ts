@@ -1809,11 +1809,6 @@ export class SandboxClient {
     const server = net.createServer({ allowHalfOpen: true }, (socket) => {
       sockets.add(socket);
       socket.on('close', () => sockets.delete(socket));
-      // Guard the window before forwardConnection attaches its own handlers
-      // (it first awaits createSshSession). Without a synchronous 'error'
-      // listener a peer reset here emits an unhandled 'error' and crashes the
-      // process; forwardConnection's catch still tears the socket down.
-      socket.on('error', () => {});
       const controller = new AbortController();
       controllers.add(controller);
       const task = this.forwardConnection(
@@ -1942,6 +1937,25 @@ export class SandboxClient {
       }, halfCloseIdleMs);
       idleTimer.unref();
     };
+    // Attach these before the first await: a client can leave while the session
+    // is still being created. These events fire only once, and an 'error'
+    // without a listener would crash the process.
+    //
+    // A local half-close ends only the upload: the sandbox sees EOF and the
+    // socket, opened with allowHalfOpen, stays writable for the response.
+    socket.on('end', () => {
+      input.end();
+      uploadEnded = true;
+      touchIdle();
+    });
+    socket.on('error', (error) => input.end(error));
+    // Once the socket is fully closed (reset or destroyed) no response can
+    // reach the client, so cancel the stream instead of waiting on the sandbox.
+    socket.on('close', () => {
+      clearIdle();
+      input.end();
+      relay.abort(new SdkError('canceled', 'local connection closed'));
+    });
     try {
       const session = await this.grpc.createSshSession({ ...sandboxTarget(name, { workspace }) }, { signal });
       // Defense-in-depth: the token feeds forwardTcp authorization, so hold it
@@ -1949,6 +1963,8 @@ export class SandboxClient {
       // tears down this one socket via the catch below.
       validateSshResponse(session, sandboxId);
       token = session.token;
+      // The socket is already closed: open no stream, just revoke the token below.
+      relay.signal.throwIfAborted();
       const init: MessageInitShape<typeof TcpForwardFrameSchema> = {
         payload: {
           case: 'init',
@@ -1974,21 +1990,6 @@ export class SandboxClient {
           });
         }
         if (input.size >= 64) socket.pause();
-      });
-      // A local half-close ends only the upload: the sandbox sees EOF and the
-      // socket, opened with allowHalfOpen, stays writable for the response.
-      socket.on('end', () => {
-        input.end();
-        uploadEnded = true;
-        touchIdle();
-      });
-      socket.on('error', (error) => input.end(error));
-      // Once the socket is fully closed (reset or destroyed) no response can
-      // reach the client, so cancel the stream instead of waiting on the sandbox.
-      socket.on('close', () => {
-        clearIdle();
-        input.end();
-        relay.abort(new SdkError('canceled', 'local connection closed'));
       });
 
       const onAbort = (): void => {
