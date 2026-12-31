@@ -48,7 +48,11 @@ function durationFromSeconds(seconds: number) {
   if (!Number.isFinite(seconds) || seconds < 0) {
     throw new RangeError('timeoutSecs must be a finite, non-negative number');
   }
-  return seconds === 0 ? undefined : durationFromMs(seconds * 1000);
+  if (seconds === 0) return undefined;
+  // Duration.nanos only encodes integers and seconds * 1000 can carry a
+  // floating-point remainder, so round to whole milliseconds. At least 1 ms,
+  // so a tiny timeout doesn't become zero.
+  return durationFromMs(Math.max(1, Math.round(seconds * 1000)));
 }
 
 // Distinct from timestampMillis(): LogLine/PlatformEvent timestamps are
@@ -785,7 +789,8 @@ function requestCallOptions(options?: SandboxCallOptions | null): CallOptions | 
 // Build CallOptions that bound one poll RPC by the remaining wall-clock budget
 // and honor caller cancellation, so a stalled RPC cannot outlive the deadline.
 function deadlineOptions(remainingMs: number, signal?: AbortSignal): CallOptions {
-  const timeout = AbortSignal.timeout(Math.max(0, remainingMs));
+  // A fractional timeoutSecs leaves a fractional budget; AbortSignal.timeout only takes integers.
+  const timeout = AbortSignal.timeout(Math.ceil(Math.max(0, remainingMs)));
   return {
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   };
