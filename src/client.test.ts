@@ -2872,6 +2872,27 @@ describe('forward', () => {
       await state.revoked;
     });
 
+    it('delivers the reply to a client that is still uploading when the sandbox closes', async () => {
+      const { sandbox } = forwardSandbox('sb-id-early-reply', async function* () {
+        // Leave the upload unread until the forward stops reading the client.
+        await new Promise((r) => setTimeout(r, 200));
+        yield dataFrame(enc('bye'));
+      });
+
+      const handle = await openForward(sandbox);
+      const received = await new Promise<string>((resolve, reject) => {
+        const socket = net.connect(handle.localPort, handle.localHost);
+        onTestFinished(() => void socket.destroy());
+        const chunks: Buffer[] = [];
+        socket.on('error', reject);
+        socket.on('end', () => resolve(Buffer.concat(chunks).toString()));
+        // Send the whole request before reading, as many HTTP clients do.
+        socket.write(Buffer.alloc(16 << 20), () => socket.on('data', (d: Buffer) => chunks.push(d)));
+      });
+
+      expect(received).toBe('bye');
+    });
+
     it('close() cancels a stream still waiting on the sandbox after a half-close', async () => {
       const upload = deferred<string>();
       const streamSignal = deferred<AbortSignal>();
