@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { OpenShellClient } from './client.js';
 import { clientCredentials } from './oidc.js';
 
 const conformance = JSON.parse(
@@ -212,6 +213,30 @@ describe('clientCredentials', () => {
     await expect(provider.getToken()).rejects.toThrow(/discovery request timed out/);
     await expect(provider.getToken()).resolves.toBe('recovered');
     expect(discoveryCalls).toBe(2);
+  });
+
+  it('reports a rejected token request as an auth error from client calls', async () => {
+    let issuer = '';
+    const server = createServer((req, res) => {
+      if (req.url === '/.well-known/openid-configuration') {
+        res.end(JSON.stringify({ issuer, token_endpoint: `${issuer}/token` }));
+        return;
+      }
+      res.writeHead(401);
+      res.end();
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing address');
+    issuer = `http://127.0.0.1:${address.port}`;
+    const client = await OpenShellClient.connect({
+      gateway: issuer,
+      oidcTokenProvider: clientCredentials({ issuer, clientId: 'client', clientSecret: 'wrong' }),
+    });
+    const expected = { code: 'auth', message: '[auth] OAuth client credentials exchange failed with HTTP 401' };
+    await expect(client.health()).rejects.toMatchObject(expected);
+    await expect(client.sandbox.exec('sb', ['true'])).rejects.toMatchObject(expected);
   });
 
   it('lets one waiter cancel without canceling the shared exchange', async () => {

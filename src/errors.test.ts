@@ -68,6 +68,21 @@ describe('fromConnect', () => {
     });
   }
 
+  it('keeps an SdkError that Connect wrapped', () => {
+    const err = new SdkError('auth', 'token request failed');
+    expect(fromConnect(ConnectError.from(err))).toBe(err);
+  });
+
+  it('keeps canceled when a caller aborts with an SdkError as the reason', () => {
+    const reason = new SdkError('auth', 'stop');
+    expect(fromConnect(ConnectError.from(reason, Code.Canceled)).code).toBe('canceled');
+  });
+
+  it('does not take over the code of an error from another RPC', () => {
+    const other = fromConnect(new ConnectError('missing', Code.NotFound));
+    expect(fromConnect(ConnectError.from(other)).code).toBe('rpc');
+  });
+
   it('distinguishes optimistic-concurrency conflicts from generic rpc failures', () => {
     const aborted = fromConnect(new ConnectError('version mismatch', Code.Aborted));
     const generic = fromConnect(new ConnectError('boom', Code.Internal));
