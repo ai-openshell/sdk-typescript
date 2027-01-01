@@ -77,12 +77,18 @@ export class SdkError extends Error {
 
 // Map a gRPC status (surfaced by connect-es as ConnectError) onto our codes.
 // The originating ConnectError is kept as `cause` and its status as
-// `connectCode` so callers can inspect the Connect status directly.
+// `connectCode` so callers can inspect the Connect status directly. An SdkError
+// unwrapped below is returned unchanged.
 export function fromConnect(err: unknown): SdkError {
   // Curated response validation also runs inside RPC try/catch blocks. Preserve
   // those SDK errors instead of remapping them to a generic Connect status.
   if (err instanceof SdkError) return err;
   const ce = ConnectError.from(err);
+  // Connect wraps errors thrown by interceptors, such as a failed OIDC token
+  // request, with status Unknown. An abort reason arrives as Canceled and stays
+  // 'canceled'. An SdkError with a connectCode came from another RPC, so its
+  // code must not be read as this call's result.
+  if (ce.code === Code.Unknown && ce.cause instanceof SdkError && ce.cause.connectCode === undefined) return ce.cause;
   const options: SdkErrorOptions = { cause: ce, connectCode: ce.code };
   switch (ce.code) {
     case Code.NotFound:
