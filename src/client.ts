@@ -2017,6 +2017,9 @@ export class SandboxClient {
       } finally {
         signal.removeEventListener('abort', onAbort);
       }
+      // The stream is over, so discard the rest of the upload. A paused socket
+      // would stay paused, and a client that sends before it reads would hang.
+      socket.removeAllListeners('data').resume();
       socket.end();
     } catch (e) {
       socket.destroy();
